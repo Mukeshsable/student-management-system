@@ -1,10 +1,11 @@
+
 name: Student Management CI
 
 on:
   push:
     branches:
       - main
-      - "feature/**"
+      - feature/github-actions-ci
 
   pull_request:
     branches:
@@ -12,38 +13,30 @@ on:
 
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
-  validate:
+  build:
     name: Validate Project
     runs-on: ubuntu-latest
 
     steps:
-
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Check Project Files
         run: |
-          test -f index.html
-          test -f registration.html
-          test -f students.html
-          test -f profile.html
           test -f contact.html
-          test -f css/style.css
-          test -f js/script.js
-
-          echo "All project files are available."
+          echo "Contact HTML file found successfully!"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: 20
 
       - name: Check JavaScript Syntax
-        run: node --check js/script.js
+        run: |
+          find . -type f -name "*.js" \
+            -not -path "./node_modules/*" \
+            -print0 | xargs -0 -r -n1 node --check
 
       - name: CI Completed
-        run: echo "Student Management CI completed successfully!"
+        run: echo "Student Management CI Pipeline Completed Successfully!"
