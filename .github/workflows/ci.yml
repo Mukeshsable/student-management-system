@@ -1,5 +1,5 @@
 
-name: Student Management CI
+name: Student Management CI/CD
 
 on:
   push:
@@ -13,7 +13,12 @@ on:
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+
+  # JOB 1: CI - Validate Project
   build:
     name: Validate Project
     runs-on: ubuntu-latest
@@ -40,3 +45,68 @@ jobs:
 
       - name: CI Completed
         run: echo "Student Management CI Pipeline Completed Successfully!"
+
+  # JOB 2: Build and Push Docker Image
+  docker:
+    name: Docker Build and Push
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            mukeshsable2003/student-management-system:latest
+            mukeshsable2003/student-management-system:${{ github.sha }}
+
+  # JOB 3: CD - Deploy to EC2
+  deploy:
+    name: Deploy to AWS EC2
+    needs: docker
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup SSH Agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.EC2_SSH_KEY }}
+
+      - name: Configure SSH Known Hosts
+        env:
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Deploy Application to EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" '
+            docker pull mukeshsable2003/student-management-system:latest &&
+            (docker rm -f student-management || true) &&
+            docker run -d \
+              --name student-management \
+              --restart unless-stopped \
+              -p 8081:80 \
+              mukeshsable2003/student-management-system:latest
+          '
+
+      - name: Deployment Completed
+        run: echo "Student Management Application Deployed Successfully!"
