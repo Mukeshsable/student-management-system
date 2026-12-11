@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
 
@@ -30,7 +31,8 @@ jobs:
       - name: Check Project Files
         run: |
           test -f contact.html
-          echo "Contact HTML file found successfully!"
+          test -f Dockerfile
+          echo "Project files found successfully!"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -72,41 +74,45 @@ jobs:
             mukeshsable2003/student-management-system:latest
             mukeshsable2003/student-management-system:${{ github.sha }}
 
-  # JOB 3: CD - Deploy to EC2
+  # JOB 3: CD - Deploy to EC2 using AWS SSM
   deploy:
-    name: Deploy to AWS EC2
+    name: Deploy to AWS EC2 using SSM
     needs: docker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Setup SSH Agent
-        uses: webfactory/ssh-agent@v0.9.0
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          ssh-private-key: ${{ secrets.EC2_SSH_KEY }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
 
-      - name: Configure SSH Known Hosts
-        env:
-          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+      - name: Deploy Application using SSM
         run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "i-0b3d00c95f2fcb434" \
+            --document-name "AWS-RunShellScript" \
+            --parameters 'commands=[
+              "docker pull mukeshsable2003/student-management-system:latest",
+              "docker rm -f student-management || true",
+              "docker run -d --name student-management --restart unless-stopped -p 8081:80 mukeshsable2003/student-management-system:latest",
+              "curl -I http://localhost:8081"
+            ]' \
+            --query "Command.CommandId" \
+            --output text)
 
-      - name: Deploy Application to EC2
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-        run: |
-          ssh -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" '
-            docker pull mukeshsable2003/student-management-system:latest &&
-            (docker rm -f student-management || true) &&
-            docker run -d \
-              --name student-management \
-              --restart unless-stopped \
-              -p 8081:80 \
-              mukeshsable2003/student-management-system:latest
-          '
+          echo "SSM Command ID: $COMMAND_ID"
+
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "i-0b3d00c95f2fcb434"
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "i-0b3d00c95f2fcb434" \
+            --query "StandardOutputContent" \
+            --output text
 
       - name: Deployment Completed
         run: echo "Student Management Application Deployed Successfully!"
